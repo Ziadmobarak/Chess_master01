@@ -1,0 +1,57 @@
+
+name: Build Chess Master APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract project
+        run: |
+          unzip -q Chess-Master-Android-Project.zip -d /tmp/project
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install NDK
+        run: yes | sdkmanager 'ndk;28.2.13676358'
+
+      - name: Build Stockfish
+        run: |
+          git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /tmp/Stockfish
+          cd /tmp/Stockfish/src
+          make net
+          NDK="$ANDROID_SDK_ROOT/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          sed -i 's/android29/android26/g' Makefile
+          export PATH="$NDK:$PATH"
+          export LDFLAGS='-static -Wno-unused-command-line-argument'
+          make -j2 build ARCH=armv8 COMP=ndk
+          make strip ARCH=armv8 COMP=ndk
+          cp stockfish /tmp/project/chess-master/app/src/main/assets/engines/stockfish-arm64-v8a
+          make clean
+          make -j2 build ARCH=armv7-neon COMP=ndk
+          make strip ARCH=armv7-neon COMP=ndk
+          cp stockfish /tmp/project/chess-master/app/src/main/assets/engines/stockfish-armeabi-v7a
+
+      - name: Build APK
+        working-directory: /tmp/project/chess-master
+        run: gradle --no-daemon assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Chess-Master-APK
+          path: /tmp/project/chess-master/app/build/outputs/apk/debug/app-debug.apk
