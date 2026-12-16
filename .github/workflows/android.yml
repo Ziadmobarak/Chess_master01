@@ -4,54 +4,95 @@ name: Build Chess Master APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-22.04
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
+
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort | tail -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;28.2.13676358"
 
       - name: Extract project
         run: |
           unzip -q Chess-Master-Android-Project-1.zip -d /tmp/project
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - uses: android-actions/setup-android@v3
-
-      - name: Install NDK
-        run: yes | sdkmanager 'ndk;28.2.13676358'
+          if [ ! -d /tmp/project/chess-master ]; then
+            echo "Project folder chess-master not found in ZIP"
+            find /tmp/project -maxdepth 3 -type f | head -50
+            exit 1
+          fi
 
       - name: Build Stockfish
         run: |
           git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /tmp/Stockfish
+
           cd /tmp/Stockfish/src
+
           make net
-          NDK="$ANDROID_SDK_ROOT/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          sed -i 's/android29/android26/g' Makefile
+
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+
           export PATH="$NDK:$PATH"
-          export LDFLAGS='-static -Wno-unused-command-line-argument'
+          export LDFLAGS="-static -Wno-unused-command-line-argument"
+
+          sed -i 's/android29/android26/g' Makefile
+
           make -j2 build ARCH=armv8 COMP=ndk
           make strip ARCH=armv8 COMP=ndk
+
+          mkdir -p /tmp/project/chess-master/app/src/main/assets/engines
+
           cp stockfish /tmp/project/chess-master/app/src/main/assets/engines/stockfish-arm64-v8a
+
           make clean
+
           make -j2 build ARCH=armv7-neon COMP=ndk
           make strip ARCH=armv7-neon COMP=ndk
+
           cp stockfish /tmp/project/chess-master/app/src/main/assets/engines/stockfish-armeabi-v7a
 
       - name: Build APK
         working-directory: /tmp/project/chess-master
-        run: gradle --no-daemon assembleDebug
+        run: |
+          gradle --no-daemon assembleDebug
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: Chess-Master-APK
           path: /tmp/project/chess-master/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
