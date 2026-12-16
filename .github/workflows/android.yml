@@ -14,7 +14,7 @@ jobs:
 
       - name: Extract project
         run: |
-          unzip -q Chess-Master-Android-Project.zip -d /tmp/project
+          unzip -q Chess-Master-Android-Project-1.zip -d /tmp/project
 
       - uses: actions/setup-java@v4
         with:
